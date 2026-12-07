@@ -1,0 +1,7 @@
+export { EmailFakeAdapter } from './EmailFakeAdapter'
+export { FviainboxesAdapter } from './FviainboxesAdapter'
+export { GuerrillaAdapter } from './GuerrillaAdapter'
+export { InboxesAdapter } from './InboxesAdapter'
+export { MailTmAdapter } from './MailTmAdapter'
+export { MoaktAdapter } from './MoaktAdapter'
+export { SmvmailAdapter } from './SmvmailAdapter'

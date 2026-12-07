@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [20, 22]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Test
+        run: pnpm test
+
+      - name: Smoke test ESM and CJS entrypoints
+        run: |
+          node --input-type=module -e "
+            import assert from 'node:assert/strict';
+            import * as root from './dist/index.js';
+            import * as tempmail from './dist/tempmail/index.js';
+            import * as http from './dist/http/index.js';
+            import * as browser from './dist/browser/index.js';
+            assert.equal(typeof root.MailMesh, 'function');
+            assert.equal(typeof tempmail.TempMail, 'function');
+            assert.equal(typeof http.HttpClient, 'function');
+            assert.equal(typeof browser.BrowserMailProvider, 'function');
+            assert.equal(typeof browser.MailProviderFacade, 'function');
+            assert.equal(typeof browser.registerBrowserMailProvider, 'function');
+            assert.equal(JSON.stringify(new root.MailMesh({ email: 'a@outlook.com', password: 'secret', recoveryEmail: 'b@fviainboxes.com' })), '{}');
+            assert.equal(JSON.stringify(new tempmail.TempMail()), '{}');
+          "
+          node -e "
+            const assert = require('node:assert/strict');
+            const root = require('./dist/index.cjs');
+            const tempmail = require('./dist/tempmail/index.cjs');
+            const http = require('./dist/http/index.cjs');
+            const browser = require('./dist/browser/index.cjs');
+            assert.equal(typeof root.MailMesh, 'function');
+            assert.equal(typeof tempmail.TempMail, 'function');
+            assert.equal(typeof http.HttpClient, 'function');
+            assert.equal(typeof browser.BrowserMailProvider, 'function');
+            assert.equal(typeof browser.MailProviderFacade, 'function');
+            assert.equal(typeof browser.registerBrowserMailProvider, 'function');
+          "
+
+      - name: Verify strict consumer DTS without and with playwright-core
+        run: |
+          rm -rf /tmp/mailmesh-pack /tmp/dts-pass1 /tmp/dts-pass2
+          mkdir -p /tmp/mailmesh-pack /tmp/dts-pass1/node_modules/mailmesh /tmp/dts-pass2/node_modules/mailmesh
+          pnpm pack --pack-destination /tmp/mailmesh-pack
+          tar -xzf /tmp/mailmesh-pack/mailmesh-*.tgz --strip-components=1 -C /tmp/dts-pass1/node_modules/mailmesh
+          tar -xzf /tmp/mailmesh-pack/mailmesh-*.tgz --strip-components=1 -C /tmp/dts-pass2/node_modules/mailmesh
+
+          for dep in axios http-proxy-agent https-proxy-agent socks-proxy-agent typescript; do
+            ln -s "${GITHUB_WORKSPACE}/node_modules/${dep}" "/tmp/dts-pass1/node_modules/${dep}"
+            ln -s "${GITHUB_WORKSPACE}/node_modules/${dep}" "/tmp/dts-pass2/node_modules/${dep}"
+          done
+          mkdir -p /tmp/dts-pass1/node_modules/@types /tmp/dts-pass2/node_modules/@types
+          ln -s "${GITHUB_WORKSPACE}/node_modules/@types/node" "/tmp/dts-pass1/node_modules/@types/node"
+          ln -s "${GITHUB_WORKSPACE}/node_modules/@types/node" "/tmp/dts-pass2/node_modules/@types/node"
+
+          cat > /tmp/dts-pass1/package.json << 'EOF'
+          { "name": "dts-pass1", "private": true, "type": "module" }
+          EOF
+          cat > /tmp/dts-pass1/tsconfig.json << 'EOF'
+          {
+            "compilerOptions": {
+              "target": "ES2022",
+              "module": "nodenext",
+              "moduleResolution": "nodenext",
+              "strict": true,
+              "exactOptionalPropertyTypes": true,
+              "noUncheckedIndexedAccess": true,
+              "noImplicitOverride": true,
+              "skipLibCheck": false,
+              "noEmit": true,
+              "types": ["node"]
+            },
+            "include": ["consumer.ts", "consumer.cts"]
+          }
+          EOF
+          cat > /tmp/dts-pass1/consumer.ts << 'EOF'
+          import { MailMesh, type MailMeshOptions } from 'mailmesh'
+          import { TempMail, type TempMailProvider } from 'mailmesh/tempmail'
+          import { HttpClient, type HttpClientConfig } from 'mailmesh/http'
+
+          const opts: MailMeshOptions = { timezoneOffsetHours: 7, locale: 'en-US' }
+          const client = new MailMesh({ email: 'a@outlook.com', password: 'pw', recoveryEmail: 'r@fviainboxes.com' }, opts)
+          const tm = new TempMail()
+          const httpCfg: HttpClientConfig = { baseURL: 'https://login.live.com' }
+          const http = new HttpClient(httpCfg)
+          void client
+          void tm
+          void http
+          export type ProviderCheck = TempMailProvider
+          EOF
+          cp /tmp/dts-pass1/consumer.ts /tmp/dts-pass1/consumer.cts
+          (cd /tmp/dts-pass1 && node ./node_modules/typescript/bin/tsc -p tsconfig.json)
+
+          ln -s "${GITHUB_WORKSPACE}/node_modules/playwright-core" "/tmp/dts-pass2/node_modules/playwright-core"
+          cat > /tmp/dts-pass2/package.json << 'EOF'
+          { "name": "dts-pass2", "private": true, "type": "module" }
+          EOF
+          cp /tmp/dts-pass1/tsconfig.json /tmp/dts-pass2/tsconfig.json
+          cat > /tmp/dts-pass2/consumer.ts << 'EOF'
+          import { BrowserMailProvider, MailProviderFacade, type BrowserMailConfig } from 'mailmesh/browser'
+
+          export type { BrowserMailConfig }
+          export { BrowserMailProvider, MailProviderFacade }
+          EOF
+          cp /tmp/dts-pass2/consumer.ts /tmp/dts-pass2/consumer.cts
+          (cd /tmp/dts-pass2 && node ./node_modules/typescript/bin/tsc -p tsconfig.json)

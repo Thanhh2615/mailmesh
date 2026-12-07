@@ -1,0 +1,6 @@
+export * from './add-recovery'
+export * from './change-password'
+export * from './diagnose'
+export * from './list-proofs'
+export * from './remove-recovery'
+export * from './setup'

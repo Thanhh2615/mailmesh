@@ -74,6 +74,7 @@ describe('BrowserMailProvider configuration and scoped regression fixes', () => 
   })
 
   it('forwards tempMailOptions (apiKeyInboxes, emailFakeBaseUrl, customProviders) and logger to TempMail', async () => {
+    const getClientSpy = vi.spyOn(MailInboxesHttpClient, 'get')
     const setKeySpy = vi.spyOn(MailInboxesHttpClient.prototype, 'setKey')
     const customLogger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
     const customProvider = {
@@ -94,7 +95,12 @@ describe('BrowserMailProvider configuration and scoped regression fixes', () => 
     )
 
     expect(setKeySpy).toHaveBeenCalledWith('live-inboxes-key-123', undefined)
-    const sentHeaderKey = await MailInboxesHttpClient.get().http.get<string, string>('/ping', {
+    const firstClientCall = getClientSpy.mock.results[0]
+    const customInboxesClient =
+      firstClientCall?.type === 'return' ? firstClientCall.value : undefined
+    expect(customInboxesClient).toBeInstanceOf(MailInboxesHttpClient)
+    expect(customInboxesClient).not.toBe(MailInboxesHttpClient.get())
+    const sentHeaderKey = await customInboxesClient?.http.get<string, string>('/ping', {
       adapter: async (config) => ({
         data: String(config.headers?.['x-rapidapi-key'] ?? ''),
         status: 200,

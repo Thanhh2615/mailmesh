@@ -106,4 +106,25 @@ describe('GetLoginPageService', () => {
       }),
     )
   })
+
+  it('uses custom ctx.endpoints.login when provided', async () => {
+    vi.mocked(mockClient.get).mockResolvedValue({ data: buildValidHtml(), headers: {} })
+    const customCtx = {
+      client: mockClient,
+      logger,
+      endpoints: { login: '/custom/login.srf?mkt=ko-KR' },
+    } as never
+
+    const result = await openLoginPage(customCtx, { timeout: 3000 })
+
+    expect(result?.flowToken).toBe('flowTokenValue123')
+    expect(mockClient.get).toHaveBeenCalledWith(
+      '/custom/login.srf?mkt=ko-KR',
+      expect.objectContaining({
+        timeout: 3000,
+        responseType: 'text',
+        maxRedirects: 5,
+      }),
+    )
+  })
 })

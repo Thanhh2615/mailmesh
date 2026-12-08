@@ -89,6 +89,9 @@ export class MailMeshContext implements StepContext {
 
     this.tempMail = new TempMail({
       apiKeyInboxes: credentials.apiKeyInboxes,
+      ...(options?.emailFakeBaseUrl !== undefined
+        ? { emailFakeBaseUrl: options.emailFakeBaseUrl }
+        : {}),
       customProviders: options?.customTempMailProviders,
       logger: this.logger,
     })

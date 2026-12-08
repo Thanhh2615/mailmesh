@@ -65,6 +65,16 @@ describe('MailMesh', () => {
     expect(ctx.accessToken).toBe('init-access')
   })
 
+  it('forwards emailFakeBaseUrl option into TempMail emailFake adapter', () => {
+    const defaultClient = new MailMesh(createCredentials())
+    expect(defaultClient.tempMail.emailFake.getBaseUrl()).toBe('https://emailfake.com')
+
+    const customClient = new MailMesh(createCredentials(), {
+      emailFakeBaseUrl: 'https://mirror.emailfake.test/',
+    })
+    expect(customClient.tempMail.emailFake.getBaseUrl()).toBe('https://mirror.emailfake.test')
+  })
+
   it('updates and resets token and login state via public methods', () => {
     const client = new MailMesh(createCredentials())
 

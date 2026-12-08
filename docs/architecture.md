@@ -42,8 +42,8 @@ Because `#private` fields are not own enumerable properties on `this`, accidenta
 
 - **Timezone Offset Default (`DEFAULT_TIMEZONE_OFFSET_HOURS = 7`):** Mail timestamp parsing in Microsoft Graph and browser `MailReadingService` assumes UTC+7 by default for backward compatibility with existing accounts and callers. Override it cleanly via `options.timezoneOffsetHours`.
 - **Locale-Aware Account Proof URL (`createRemoveRecoveryUrl`):** `URL_REMOVE_MAIL_RECOVERY` defaults to `https://account.live.com/proofs/Manage/additional?mkt=en-US` and can be customized per caller via `locale` or explicit `endpoints.removeMailRecovery`.
-- **Normalized EmailFake Base URL (`https://emailfake.com`):** Regional subdomains are normalized behind `DEFAULT_EMAILFAKE_BASE_URL` with an explicit `emailFakeBaseUrl` override in `TempMailOptions`.
-- **Module Organization:** Source modules target cohesive responsibilities around a pragmatic ~500 LOC soft guideline (`<= 550` LOC hygiene check ceiling) with flat control flow (`max-depth: 2` enforced by ESLint).
+- **Normalized EmailFake Base URL (`https://emailfake.com`):** Regional subdomains are normalized behind `DEFAULT_EMAILFAKE_BASE_URL` with an explicit `emailFakeBaseUrl` override in `TempMailOptions` and `MailMeshOptions`.
+- **Module Organization:** Source modules target cohesive responsibilities around a pragmatic ~500 LOC soft guideline (`<= 550` LOC hygiene check ceiling) with clear control flow (`max-depth: 4` and `eqeqeq` enforced by ESLint).
 
 ## Minimal Runtime Dependencies
 

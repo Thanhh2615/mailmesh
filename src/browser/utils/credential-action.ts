@@ -206,27 +206,19 @@ export class CredentialActionService {
     for (const [index, digit] of [...code].entries()) {
       const box = inputs.nth(index)
       if (typeof box.pressSequentially === 'function') {
-        await this.focusAndTypeDigit(box, index, digit)
+        const action = index === 0 ? box.click() : box.focus()
+        await action.catch((error) => {
+          this.logger.debug('[CredentialAction.fillRecoveryOtp] Box focus/click skipped', {
+            index,
+            message: String(error),
+          })
+        })
+        await box.pressSequentially(digit, { delay: 35 })
       } else {
         await box.fill(digit)
       }
     }
     return { handled: true }
-  }
-
-  private async focusAndTypeDigit(
-    box: ReturnType<Pick<Page, 'locator'>['locator']>,
-    index: number,
-    digit: string,
-  ): Promise<void> {
-    const action = index === 0 ? box.click() : box.focus()
-    await action.catch((error) => {
-      this.logger.debug('[CredentialAction.fillRecoveryOtp] Box focus/click skipped', {
-        index,
-        message: String(error),
-      })
-    })
-    await box.pressSequentially(digit, { delay: 35 })
   }
 }
 

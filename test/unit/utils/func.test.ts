@@ -90,6 +90,12 @@ describe('getCodeFromHtml', () => {
     expect(getCodeFromHtml('token=654321', [/\btoken=(\d{6})\b/gi])).toBe('654321')
   })
 
+  it('uses capture group 1 strictly for explicit extraPatterns without concatenating outside digits', () => {
+    expect(getCodeFromHtml('code #12: 3456', [/code\s*#12:\s*(\d{4})\b/gi])).toBeUndefined()
+    expect(getCodeFromHtml('v2 token=654321', [/\bv2\s+token=(\d{6})\b/gi])).toBe('654321')
+    expect(getCodeFromHtml('v2 token=135790', [/\bv2\s+token=(\d{6})\b/i])).toBe('135790')
+  })
+
   it('extracts code from HTML with tags', () => {
     expect(getCodeFromHtml('<p>code is <b>123456</b></p>')).toBe('123456')
   })

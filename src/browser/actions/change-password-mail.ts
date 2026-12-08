@@ -14,7 +14,7 @@ import {
   SELECTOR_CHANGE_PASSWORD_MAIL,
   type UtilAction,
 } from '../utils'
-import type { AddMailRecovery } from './add-recovery'
+import type { AddMailRecovery } from './add-mail-recovery'
 
 export class ChangePasswordMail extends BrowserBaseAction {
   private readonly utilActions: UtilAction

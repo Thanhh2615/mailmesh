@@ -47,11 +47,12 @@ export class MailInboxesHttpClient extends LoggedService {
 
     client.getAxiosInstance().interceptors.response.use(
       (response) => response.data,
-      (error: { code?: string; message?: string }) => {
-        if ((error.code === 'ECONNREFUSED' || error.code === 'ENOTFOUND') && this.#proxyConfig) {
+      (error: { code?: string; message?: string; originalError?: { code?: string } }) => {
+        const errorCode = error?.code ?? error?.originalError?.code
+        if ((errorCode === 'ECONNREFUSED' || errorCode === 'ENOTFOUND') && this.#proxyConfig) {
           this.logger.warn('[InboxesHttp] Proxy connection failed', {
             proxy: `${this.#proxyConfig.protocol ?? 'http'}://${this.#proxyConfig.host}:${this.#proxyConfig.port}`,
-            errorCode: error.code,
+            errorCode,
             message: error.message,
           })
         }
@@ -62,7 +63,10 @@ export class MailInboxesHttpClient extends LoggedService {
     return client
   }
 
-  public static get(): MailInboxesHttpClient {
+  public static get(logger?: Logger): MailInboxesHttpClient {
+    if (logger && logger !== noopLogger) {
+      return new MailInboxesHttpClient(logger)
+    }
     if (!MailInboxesHttpClient.#instance) {
       MailInboxesHttpClient.#instance = new MailInboxesHttpClient()
     }

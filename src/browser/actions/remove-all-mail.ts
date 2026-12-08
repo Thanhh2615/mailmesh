@@ -43,34 +43,9 @@ export class RemoveAllMail extends BrowserBaseAction {
     this.resultRemoveAllMail.message = result
   }
 
-  private async handleSelectorStep(): Promise<void> {
-    const page = this.utilActions.browserDriver.getPage()
-    const actions = this.utilActions.browserDriver.getActions()
-
-    switch (this.selector) {
-      case 'div[data-unique-id="114"] i[data-icon-name="DeleteRegular"]': {
-        await page.smartActions.smartLocator(this.selector).click()
-        const buttonSubmit = await actions.pageActions.waitForSelector(
-          'div[role="dialog"][aria-describedby="confirmDialogDescription"] button',
-        )
-        if (buttonSubmit) {
-          await buttonSubmit.click()
-        }
-        break
-      }
-      case '[id="MailList"] [id="EmptyState_MainMessage"]': {
-        this.finishRemoveAllMail('remove_all_mail_success')
-        break
-      }
-      default: {
-        await delay(1000)
-        break
-      }
-    }
-  }
-
   private async actionRemoveAllMail({ maxTimeWaitMs = 120000 }: BrowserLoginOptions): Promise<void> {
     const endTime = Date.now() + maxTimeWaitMs
+    const page = this.utilActions.browserDriver.getPage()
     const actions = this.utilActions.browserDriver.getActions()
 
     while (this.shouldContinueLoop && Date.now() < endTime) {
@@ -81,7 +56,26 @@ export class RemoveAllMail extends BrowserBaseAction {
       this.logger.info(
         `[${this.utilActions.account.email}] Remove all mail selector: ${this.selector}`,
       )
-      await this.handleSelectorStep()
+      switch (this.selector) {
+        case 'div[data-unique-id="114"] i[data-icon-name="DeleteRegular"]': {
+          await page.smartActions.smartLocator(this.selector).click()
+          const buttonSubmit = await actions.pageActions.waitForSelector(
+            'div[role="dialog"][aria-describedby="confirmDialogDescription"] button',
+          )
+          if (buttonSubmit) {
+            await buttonSubmit.click()
+          }
+          break
+        }
+        case '[id="MailList"] [id="EmptyState_MainMessage"]': {
+          this.finishRemoveAllMail('remove_all_mail_success')
+          break
+        }
+        default: {
+          await delay(1000)
+          break
+        }
+      }
     }
   }
 }

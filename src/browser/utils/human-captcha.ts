@@ -25,67 +25,55 @@ export class HumanCaptchaService {
     await delay(rand(1500, 2500))
 
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const solved = await this.attemptCaptchaSolve(actionKey, iframe, attempt)
-      if (solved) {
+      await this.ctx.logUpdate({
+        action: actionKey,
+        key: 'human_captcha_attempt',
+        mess: `human_captcha_attempt|${attempt}`,
+      })
+
+      const box = await iframe.boundingBox().catch(() => null)
+      if (!box) {
+        this.ctx.logger.warn(`[captcha] attempt ${attempt}: boundingBox null`)
+        await delay(2000)
+        continue
+      }
+
+      // Slight offset inside the hold button to mimic natural pointer landing
+      const cx = box.x + box.width / 2 + rand(-3, 3)
+      const cy = box.y + box.height / 2 + rand(-3, 3)
+      this.ctx.logger.info(
+        `[captcha] attempt ${attempt}: target (${cx.toFixed(0)}, ${cy.toFixed(0)}) iframe ${box.width}x${box.height}`,
+      )
+
+      await this.pressAndHold(iframe, cx, cy)
+      this.ctx.logger.info(
+        `[captcha] attempt ${attempt}: waiting ${WAIT_AFTER_HOLD_MS}ms after release`,
+      )
+      await delay(WAIT_AFTER_HOLD_MS)
+
+      const stillOnCaptcha = await iframe.isVisible().catch(() => false)
+      this.ctx.logger.info(`[captcha] attempt ${attempt}: stillOnCaptcha=${stillOnCaptcha}`)
+
+      if (!stillOnCaptcha) {
+        await this.ctx.logUpdate({
+          action: actionKey,
+          key: 'human_captcha_success',
+          mess: 'human_captcha_success',
+        })
         return true
       }
+
+      await this.ctx.logUpdate({
+        action: actionKey,
+        key: 'human_captcha_retry',
+        mess: `human_captcha_retry|${attempt}`,
+      })
     }
 
     await this.ctx.logUpdate({
       action: actionKey,
       key: 'human_captcha_failed',
       mess: 'human_captcha_failed',
-    })
-    return false
-  }
-
-  private async attemptCaptchaSolve(
-    actionKey: 'login_mail' | 'unlock_mail',
-    iframe: Locator,
-    attempt: number,
-  ): Promise<boolean> {
-    await this.ctx.logUpdate({
-      action: actionKey,
-      key: 'human_captcha_attempt',
-      mess: `human_captcha_attempt|${attempt}`,
-    })
-
-    const box = await iframe.boundingBox().catch(() => null)
-    if (!box) {
-      this.ctx.logger.warn(`[captcha] attempt ${attempt}: boundingBox null`)
-      await delay(2000)
-      return false
-    }
-
-    // Slight offset inside the hold button to mimic natural pointer landing
-    const cx = box.x + box.width / 2 + rand(-3, 3)
-    const cy = box.y + box.height / 2 + rand(-3, 3)
-    this.ctx.logger.info(
-      `[captcha] attempt ${attempt}: target (${cx.toFixed(0)}, ${cy.toFixed(0)}) iframe ${box.width}x${box.height}`,
-    )
-
-    await this.pressAndHold(iframe, cx, cy)
-    this.ctx.logger.info(
-      `[captcha] attempt ${attempt}: waiting ${WAIT_AFTER_HOLD_MS}ms after release`,
-    )
-    await delay(WAIT_AFTER_HOLD_MS)
-
-    const stillOnCaptcha = await iframe.isVisible().catch(() => false)
-    this.ctx.logger.info(`[captcha] attempt ${attempt}: stillOnCaptcha=${stillOnCaptcha}`)
-
-    if (!stillOnCaptcha) {
-      await this.ctx.logUpdate({
-        action: actionKey,
-        key: 'human_captcha_success',
-        mess: 'human_captcha_success',
-      })
-      return true
-    }
-
-    await this.ctx.logUpdate({
-      action: actionKey,
-      key: 'human_captcha_retry',
-      mess: `human_captcha_retry|${attempt}`,
     })
     return false
   }
@@ -112,28 +100,21 @@ export class HumanCaptchaService {
     await page.mouse.down()
 
     try {
-      await this.holdWithJitter(iframe, cx, cy)
+      const holdDuration = HOLD_MS + rand(-2000, 2000)
+      const start = Date.now()
+      while (Date.now() - start < holdDuration) {
+        const jx = cx + rand(-1.5, 1.5)
+        const jy = cy + rand(-1.5, 1.5)
+        await page.mouse.move(jx, jy)
+
+        const stillVisible = await iframe.isVisible().catch(() => false)
+        if (!stillVisible) {
+          break
+        }
+        await delay(rand(150, 400))
+      }
     } finally {
       await page.mouse.up().catch(() => {})
-    }
-  }
-
-  private async holdWithJitter(iframe: Locator, cx: number, cy: number): Promise<void> {
-    const page = this.ctx.browserDriver.getPage()
-    const holdDuration = HOLD_MS + rand(-2000, 2000)
-    const start = Date.now()
-
-    while (Date.now() - start < holdDuration) {
-      const jx = cx + rand(-1.5, 1.5)
-      const jy = cy + rand(-1.5, 1.5)
-      await page.mouse.move(jx, jy)
-
-      const stillVisible = await iframe.isVisible().catch(() => false)
-      if (!stillVisible) {
-        break
-      }
-
-      await delay(rand(150, 400))
     }
   }
 }

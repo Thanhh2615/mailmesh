@@ -1,7 +1,7 @@
 import type { ReadMailOptions, ReadMailResult } from '../../../contracts'
 import type { MailMeshContext } from '../../context'
 import { createGraphClient, type GraphEmailResponse, parseGraphEmails } from '../../shared/graph'
-import { refreshToken } from './refresh-token'
+import { refreshToken } from './get-token'
 
 async function fetchGraphEmailsWithRefresh(
   ctx: MailMeshContext,

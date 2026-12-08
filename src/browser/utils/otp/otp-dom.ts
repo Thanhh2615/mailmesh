@@ -1,10 +1,173 @@
-import type { SmartActions } from '../../../contracts/browser'
+import type { SmartActions, SmartLocator } from '../../../contracts/browser'
 import { delay } from '../../../utils'
 import type { BrowserUtilActionContext } from '../context'
 import { findMatchingFooterProofButton, waitForProofFormReady } from '../fluent-proof'
 import { findVisibleSelectorText, pollUntil } from '../input-util'
+import { pageActionScripts } from '../script'
 
-export { fillMultiDigitOtp } from './multi-digit-otp'
+async function clearAndFocusDigitBox(
+  ctx: BrowserUtilActionContext,
+  digitInput: SmartLocator,
+  index: number,
+): Promise<void> {
+  const existingVal = await digitInput.inputValue().catch((error) => {
+    ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] inputValue read failed', {
+      index,
+      message: String(error),
+    })
+    return ''
+  })
+  if (existingVal !== '' && typeof digitInput.clear === 'function') {
+    await digitInput.clear().catch((error) => {
+      ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] clear failed', {
+        index,
+        message: String(error),
+      })
+    })
+  }
+
+  if (index === 0 || typeof digitInput.focus !== 'function') {
+    await digitInput.click().catch((error) => {
+      ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] click failed', {
+        index,
+        message: String(error),
+      })
+    })
+    return
+  }
+
+  await digitInput.focus().catch(async (error) => {
+    ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] focus fallback to click', {
+      index,
+      message: String(error),
+    })
+    await digitInput.click().catch((clickError) => {
+      ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] fallback click failed', {
+        index,
+        message: String(clickError),
+      })
+    })
+  })
+}
+
+export async function fillMultiDigitOtp(
+  ctx: BrowserUtilActionContext,
+  smartActions: SmartActions,
+  code: string,
+): Promise<boolean> {
+  const cleanCode = code.trim()
+  const digits = cleanCode.split('')
+  let filledCount = 0
+
+  for (let i = 0; i < digits.length; i++) {
+    const digit = digits[i] ?? ''
+    const digitInput = smartActions.smartLocator(`input[id="codeEntry-${i}"]`)
+    const boxCount = await digitInput.count().catch((error) => {
+      ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] count failed', {
+        index: i,
+        message: String(error),
+      })
+      return 0
+    })
+    if (boxCount === 0) {
+      break
+    }
+
+    const supportsSequential = typeof digitInput.pressSequentially === 'function'
+    let filled = false
+    if (supportsSequential) {
+      await clearAndFocusDigitBox(ctx, digitInput, i)
+      filled = await digitInput
+        .pressSequentially(digit, { delay: 35 })
+        .then(() => true)
+        .catch((error) => {
+          ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] pressSequentially failed', {
+            index: i,
+            message: String(error),
+          })
+          return false
+        })
+
+      if (i < digits.length - 1) {
+        const committedVal = await digitInput.inputValue().catch((error) => {
+          ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] verify inputValue failed', {
+            index: i,
+            message: String(error),
+          })
+          return digit
+        })
+        if (!filled || committedVal !== digit) {
+          filled = await digitInput
+            .fill(digit)
+            .then(() => true)
+            .catch((error) => {
+              ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] fill fallback failed', {
+                index: i,
+                message: String(error),
+              })
+              return false
+            })
+        }
+      }
+    } else {
+      await digitInput.click().catch((error) => {
+        ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] click failed', {
+          index: i,
+          message: String(error),
+        })
+      })
+      filled = await digitInput
+        .fill(digit)
+        .then(() => true)
+        .catch((error) => {
+          ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] fill failed', {
+            index: i,
+            message: String(error),
+          })
+          return false
+        })
+    }
+
+    if (filled) {
+      filledCount++
+    }
+    await delay(supportsSequential ? 90 : 80)
+  }
+
+  if (filledCount > 0) {
+    return true
+  }
+
+  const singleInput = smartActions.smartLocator('#otc-confirmation-input')
+  const singleCount = await singleInput.count().catch((error) => {
+    ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] single input count failed', {
+      message: String(error),
+    })
+    return 0
+  })
+  if (singleCount > 0) {
+    await singleInput.clear().catch((error) => {
+      ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] single input clear failed', {
+        message: String(error),
+      })
+    })
+    await singleInput.fill(cleanCode).catch((error) => {
+      ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] single input fill failed', {
+        message: String(error),
+      })
+    })
+    return false
+  }
+
+  await smartActions.smartEvaluate
+    .evaluateWithParams(pageActionScripts.fillMultiBoxOtp, [cleanCode])
+    .catch((error) => {
+      ctx.logger.debug('[OtpRetrieval.fillMultiDigitOtp] fallback script failed', {
+        message: String(error),
+      })
+    })
+  return false
+}
 
 export async function trySwitchFromWrongCodeView(
   ctx: BrowserUtilActionContext,
@@ -63,7 +226,7 @@ export async function trySwitchFromWrongCodeView(
   return true
 }
 
-export async function readFirstCodeBoxState(
+async function readFirstCodeBoxState(
   ctx: BrowserUtilActionContext,
   smartActions: SmartActions,
   fallbackValue: string,

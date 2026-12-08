@@ -1,8 +1,14 @@
 import type { AxiosInstance } from 'axios'
 import axios from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { refreshOAuthToken } from '../../../src/client/features/token/refresh-token'
-import { fetchOAuthToken } from '../../../src/client/features/token/token-exchange'
+import {
+  exchangeCodeForTokens,
+  extractCodeFromUrl,
+  fetchAuthorizationCode,
+  fetchOAuthToken,
+  refreshOAuthToken,
+} from '../../../src/client/features/token'
+import type { ResolvedOAuthConfig } from '../../../src/contracts'
 import { LOGIN_STATUS } from '../../../src/contracts'
 
 const logger = { error: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn() }
@@ -119,6 +125,99 @@ describe('GetTokenService', () => {
       expect(result.status).toBe(LOGIN_STATUS.ERROR)
       expect(result.isSuccess).toBe(false)
       expect(result.message).toBe('Token refresh failed')
+    })
+  })
+
+  describe('custom oauth config wiring', () => {
+    const customRedirectUri = 'https://callback.example.test/oauth'
+    const customOAuth: ResolvedOAuthConfig = {
+      clientId: 'custom-client-id',
+      redirectUri: customRedirectUri,
+      scope: 'custom-scope',
+    }
+
+    it('matches custom non-localhost redirectUri across 302, form action, inline HTML URL, and error config.url while rejecting unrelated origins', async () => {
+      expect(
+        extractCodeFromUrl('https://callback.example.test/oauth?code=direct_code', customRedirectUri),
+      ).toBe('direct_code')
+      expect(
+        extractCodeFromUrl('https://other.example.test/oauth?code=wrong_origin', customRedirectUri),
+      ).toBeNull()
+
+      const customCtx = { client: mockClient, logger, oauth: customOAuth } as never
+
+      vi.mocked(mockClient.get).mockResolvedValueOnce({
+        status: 302,
+        headers: { location: 'https://callback.example.test/oauth?code=code_302' },
+        data: '',
+      })
+      expect(
+        await fetchAuthorizationCode(customCtx, 'https://login.live.com/oauth20_authorize.srf', 'c=1'),
+      ).toBe('code_302')
+
+      vi.mocked(mockClient.get).mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        data: '<form action="https://callback.example.test/oauth?code=code_form"></form>',
+      })
+      expect(
+        await fetchAuthorizationCode(customCtx, 'https://login.live.com/oauth20_authorize.srf', 'c=1'),
+      ).toBe('code_form')
+
+      vi.mocked(mockClient.get).mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        data: '<div>Redirect: https://callback.example.test/oauth?code=code_inline</div>',
+      })
+      expect(
+        await fetchAuthorizationCode(customCtx, 'https://login.live.com/oauth20_authorize.srf', 'c=1'),
+      ).toBe('code_inline')
+
+      vi.mocked(mockClient.get).mockRejectedValueOnce({
+        code: 'ECONNREFUSED',
+        config: { url: 'https://callback.example.test/oauth?code=code_err' },
+      })
+      expect(
+        await fetchAuthorizationCode(customCtx, 'https://login.live.com/oauth20_authorize.srf', 'c=1'),
+      ).toBe('code_err')
+
+      vi.mocked(mockClient.get).mockResolvedValueOnce({
+        status: 200,
+        headers: {},
+        data: '<div>https://other.example.test/oauth?code=should_ignore</div>',
+      })
+      expect(
+        await fetchAuthorizationCode(customCtx, 'https://login.live.com/oauth20_authorize.srf', 'c=1'),
+      ).toBeNull()
+    })
+
+    it('accepts ResolvedOAuthConfig and custom tokenUrl in exchangeCodeForTokens', async () => {
+      mockedAxiosPost.mockResolvedValueOnce({
+        status: 200,
+        data: {
+          access_token: 'custom-access',
+          refresh_token: 'custom-refresh',
+          expires_in: 3600,
+          token_type: 'Bearer',
+        },
+      })
+
+      const result = await exchangeCodeForTokens(
+        'auth_code_xyz',
+        { timeout: 12000 },
+        customOAuth,
+        'https://auth.example.test/oauth2/token',
+      )
+
+      expect(result.isSuccess).toBe(true)
+      expect(result.accessToken).toBe('custom-access')
+      const [url, body, config] = mockedAxiosPost.mock.calls[0] ?? []
+      expect(url).toBe('https://auth.example.test/oauth2/token')
+      const params = new URLSearchParams(String(body))
+      expect(params.get('client_id')).toBe('custom-client-id')
+      expect(params.get('redirect_uri')).toBe(customRedirectUri)
+      expect(params.get('code')).toBe('auth_code_xyz')
+      expect(config).toMatchObject({ timeout: 12000 })
     })
   })
 })

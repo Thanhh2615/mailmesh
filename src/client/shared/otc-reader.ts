@@ -1,8 +1,6 @@
 import type { TempMailSite } from '../../contracts'
 import { TEMP_MAIL_SITES } from '../../contracts'
 import type { TempMail } from '../../tempmail'
-
-const BUILT_IN_TEMP_MAIL_SITES = new Set<string>(Object.values(TEMP_MAIL_SITES))
 import {
   collectStaleFviainboxesIds,
   FVIAINBOXES_MAX_CANDIDATES_PER_POLL,
@@ -12,6 +10,8 @@ import {
 } from '../../tempmail/fviainboxes'
 import { delay, stripOtpNoise } from '../../utils'
 
+const BUILT_IN_TEMP_MAIL_SITES = new Set<string>(Object.values(TEMP_MAIL_SITES))
+
 export interface PollOtcTempMailOptions {
   lengths?: number[] | undefined
   maxRetry?: number | undefined
@@ -19,6 +19,7 @@ export interface PollOtcTempMailOptions {
   preWaitMs?: number | undefined
   filterSenders?: string[] | undefined
   password?: string | undefined
+  extraPatterns?: readonly RegExp[] | undefined
 }
 
 interface FviainboxesPollState {
@@ -33,6 +34,7 @@ const DEFAULT_SENDERS = ['microsoft.com', 'accountprotection.microsoft.com', 'ac
 export function extractOtcByLength(
   html: string,
   expectedLengths: number[] = [6, 7],
+  extraPatterns: readonly RegExp[] = [],
 ): string | undefined {
   if (typeof html !== 'string' || !html.trim()) {
     return undefined
@@ -44,12 +46,19 @@ export function extractOtcByLength(
     .replace(/\s+/g, ' ')
     .trim()
 
-  const labelledPattern
-    = /(?:\b(?:single-use code|verification code|security code|one-time code|code))(?: is)?(?:\s*[:：]\s*|\s+)(\d{6,8})\b/giu
-  for (const match of text.matchAll(labelledPattern)) {
-    const candidate = match[1]
-    if (candidate && expectedLengths.includes(candidate.length)) {
-      return candidate
+  const labelledPatterns: readonly RegExp[] = [
+    /\b(?:single-use code|verification code|security code|one-time code|code)(?: is)?(?:\s*[:：]\s*|\s+)(\d{6,8})\b/gi,
+    ...extraPatterns,
+  ]
+  for (const pattern of labelledPatterns) {
+    const globalPattern = pattern.global
+      ? pattern
+      : new RegExp(pattern.source, `${pattern.flags}g`)
+    for (const match of text.matchAll(globalPattern)) {
+      const candidate = match[1]
+      if (candidate && expectedLengths.includes(candidate.length)) {
+        return candidate
+      }
     }
   }
 
@@ -80,6 +89,7 @@ async function readFviainboxesHtml(
   matchSender: (from?: string) => boolean,
   expectedLengths: number[],
   fviaState?: FviainboxesPollState,
+  extraPatterns: readonly RegExp[] = [],
 ): Promise<string | undefined> {
   const parsed = parseEmailParts(email)
   if (!parsed) {
@@ -125,7 +135,7 @@ async function readFviainboxesHtml(
       continue
     }
     firstBody ??= body
-    if (extractOtcByLength(body, expectedLengths)) {
+    if (extractOtcByLength(body, expectedLengths, extraPatterns)) {
       return body
     }
   }
@@ -228,12 +238,20 @@ async function readLatestTempMailHtml(
   password?: string,
   expectedLengths: number[] = [6, 7],
   fviaState?: FviainboxesPollState,
+  extraPatterns: readonly RegExp[] = [],
 ): Promise<string | undefined> {
   const matchSender = createSenderMatcher(filterSenders)
 
   switch (site) {
     case TEMP_MAIL_SITES.FVIAINBOXES:
-      return readFviainboxesHtml(tempMail, email, matchSender, expectedLengths, fviaState)
+      return readFviainboxesHtml(
+        tempMail,
+        email,
+        matchSender,
+        expectedLengths,
+        fviaState,
+        extraPatterns,
+      )
     case TEMP_MAIL_SITES.SMVMAIL:
       return readSmvmailHtml(tempMail, email, matchSender)
     case TEMP_MAIL_SITES.GUERRILLA:
@@ -259,6 +277,7 @@ async function attemptPollOtc(
   lengths: number[],
   fviaState: FviainboxesPollState,
   password?: string,
+  extraPatterns: readonly RegExp[] = [],
 ): Promise<string | undefined> {
   try {
     const html = await readLatestTempMailHtml(
@@ -269,16 +288,18 @@ async function attemptPollOtc(
       password,
       lengths,
       fviaState,
+      extraPatterns,
     )
     if (html) {
-      return extractOtcByLength(html, lengths)
+      return extractOtcByLength(html, lengths, extraPatterns)
     }
     if (BUILT_IN_TEMP_MAIL_SITES.has(site)) {
       return undefined
     }
     const provider = tempMail.getProvider?.(site)
     if (provider && !provider.getLatestMessageHtml) {
-      return await provider.getOtpCode(email, password)
+      const rawCode = await provider.getOtpCode(email, password)
+      return rawCode ? extractOtcByLength(rawCode, lengths, extraPatterns) : undefined
     }
   } catch {
     // Ignore transient polling failures and retry
@@ -301,6 +322,7 @@ export async function pollOtcFromTempMail(
     preWaitMs = 6000,
     filterSenders = DEFAULT_SENDERS,
     password,
+    extraPatterns = [],
   } = options
 
   const site = await tempMail.detectSite(email)
@@ -320,7 +342,16 @@ export async function pollOtcFromTempMail(
   }
 
   for (let i = 1; i <= maxRetry; i++) {
-    const otc = await attemptPollOtc(tempMail, email, site, filterSenders, lengths, fviaState, password)
+    const otc = await attemptPollOtc(
+      tempMail,
+      email,
+      site,
+      filterSenders,
+      lengths,
+      fviaState,
+      password,
+      extraPatterns,
+    )
     if (otc) {
       return otc
     }

@@ -8,9 +8,10 @@ async function fetchLoginPageWithRetry(
   ctx: StepContext,
   options?: ClientConnectionOptions,
 ): Promise<AxiosResponse | undefined> {
+  const loginUrl = ctx.endpoints?.login ?? '/login.srf?mkt=en-US'
   let response: AxiosResponse | undefined
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const current = await ctx.client.get('/login.srf?mkt=en-US', {
+    const current = await ctx.client.get(loginUrl, {
       timeout: options?.timeout || 30000,
       responseType: 'text',
       maxRedirects: 5,

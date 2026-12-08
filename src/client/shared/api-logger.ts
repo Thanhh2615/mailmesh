@@ -12,6 +12,12 @@ const SENSITIVE_HEADER_KEYS = new Set([
 const SENSITIVE_BODY_FIELDS = new Set([
   'passwd',
   'password',
+  'oldpassword',
+  'onetimetoken',
+  'apicanary',
+  'userticket',
+  'flowtoken',
+  'ppft',
   'client_secret',
   'refresh_token',
   'access_token',
@@ -19,9 +25,9 @@ const SENSITIVE_BODY_FIELDS = new Set([
   'otc',
 ])
 const QUERY_SECRET_RE
-  = /((?:^|&)[^=&]*?(?:passwd|password|client_secret|refresh_token|access_token|id_token|otc))=[^&]*/gi
+  = /((?:^|&)[^=&]*?(?:passwd|password|oldpassword|onetimetoken|apicanary|userticket|flowtoken|ppft|client_secret|refresh_token|access_token|id_token|otc))=[^&]*/gi
 const JSON_SECRET_RE
-  = /("(?:passwd|password|client_secret|refresh_token|access_token|id_token|otc)"\s*:\s*)"[^"]*"/gi
+  = /("(?:passwd|password|oldpassword|onetimetoken|apicanary|userticket|flowtoken|ppft|client_secret|refresh_token|access_token|id_token|otc)"\s*:\s*)"(?:\\.|[^"\\])*"/gi
 
 function redactHeaders(rawHeaders: unknown): Record<string, unknown> | undefined {
   if (!rawHeaders || typeof rawHeaders !== 'object') {
@@ -55,16 +61,12 @@ function redactRecord(value: unknown, depth = 0): unknown {
   return out
 }
 
-function redactSerializedText(raw: string): string {
-  return raw.replace(JSON_SECRET_RE, '$1"[REDACTED]"').replace(QUERY_SECRET_RE, '$1=[REDACTED]')
-}
-
 function formatTruncatedBody(v: unknown, max = 200_000): string {
   const raw = typeof v === 'string' ? v : JSON.stringify(redactRecord(v))
   if (!raw) {
     return ''
   }
-  const safe = redactSerializedText(raw)
+  const safe = raw.replace(JSON_SECRET_RE, '$1"[REDACTED]"').replace(QUERY_SECRET_RE, '$1=[REDACTED]')
   return safe.length > max ? `${safe.slice(0, max)}…[truncated ${safe.length}]` : safe
 }
 

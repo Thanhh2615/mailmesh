@@ -1,20 +1,28 @@
-import type { TempMailSite } from '../../../contracts'
 import type { SmartActions } from '../../../contracts/browser'
 import { delay, isEmpty, randomInt } from '../../../utils'
+import type { BrowserInputService } from '../browser-input'
 import type { BrowserUtilActionContext } from '../context'
-import type { BrowserInputService } from '../input'
 import { checkMailTempContainsSite } from '../mail-site-detector'
 import { displayOtpWithoutSubmit } from '../otp-preview'
 import { pageActionScripts } from '../script'
-import { fetchOtpForSite } from './email-otp'
-import { fillPhoneOtpCode } from './phone-otp'
 import {
   fillMultiDigitOtp,
   readVisibleFluentOtpError,
   settleOrSubmitMultiBoxOtp,
   trySwitchFromWrongCodeView,
-} from './proof-selection'
-import type { FviainboxesPollState, OtpTrackerState } from './types'
+} from './otp-dom'
+import { fetchOtpForSite, fillPhoneOtpCode } from './otp-fetchers'
+
+export interface FviainboxesPollState {
+  hasSnapshotted: boolean
+  preExistingSeenIds: Set<string>
+}
+
+export interface OtpTrackerState {
+  usedSmvmailIds: Set<string>
+  usedFviainboxesIds: Set<string>
+  switchedWrongProofForMail: Set<string>
+}
 
 const SINGLE_DIGIT_FIELD_SCRIPT = `function(sel) {
   try {
@@ -242,14 +250,24 @@ export class OtpRetrievalService {
     }
 
     for (let attempt = 1; attempt <= maxRetry; attempt++) {
-      const outcome = await this.attemptMailOtpFetch(
-        result.site,
-        mail,
-        pass,
-        fviainboxesState,
-        attempt,
-        maxRetry,
-      )
+      let outcome: { code?: string | undefined; stopPolling?: boolean | undefined } = {}
+      try {
+        outcome = await fetchOtpForSite(
+          this.ctx,
+          result.site,
+          mail,
+          pass,
+          fviainboxesState,
+          this.tracker,
+        )
+      } catch (error) {
+        this.ctx.logger.warn('[OtpRetrieval.getOtpMail] Attempt failed', {
+          mail,
+          attempt,
+          maxRetry,
+          message: String(error),
+        })
+      }
       if (outcome.stopPolling) {
         return undefined
       }
@@ -266,33 +284,5 @@ export class OtpRetrievalService {
     }
 
     return undefined
-  }
-
-  private async attemptMailOtpFetch(
-    site: TempMailSite,
-    mail: string,
-    pass: string,
-    fviainboxesState: FviainboxesPollState,
-    attempt: number,
-    maxRetry: number,
-  ): Promise<{ code?: string | undefined; stopPolling?: boolean | undefined }> {
-    try {
-      return await fetchOtpForSite(
-        this.ctx,
-        site,
-        mail,
-        pass,
-        fviainboxesState,
-        this.tracker,
-      )
-    } catch (error) {
-      this.ctx.logger.warn('[OtpRetrieval.getOtpMail] Attempt failed', {
-        mail,
-        attempt,
-        maxRetry,
-        message: String(error),
-      })
-      return {}
-    }
   }
 }

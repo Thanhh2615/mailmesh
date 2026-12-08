@@ -39,7 +39,7 @@ export class MailInboxes {
 
   constructor(logger: Logger = noopLogger) {
     this.#logger = logger
-    this.#client = MailInboxesHttpClient.get()
+    this.#client = MailInboxesHttpClient.get(this.#logger)
   }
 
   public setKey(key: string, proxyConfig?: ProxyConfig): void {

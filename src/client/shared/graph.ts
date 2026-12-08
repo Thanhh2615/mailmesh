@@ -37,60 +37,6 @@ export interface ParseGraphEmailsFilters {
   timezoneOffsetHours?: number | undefined
 }
 
-function shouldKeepGraphEmail(
-  email: GraphEmailItem,
-  filterSenders: string[],
-  timeAgo: Date | null,
-): boolean {
-  const sender = email?.from?.emailAddress?.address || ''
-  if (
-    filterSenders.length > 0
-    && !filterSenders.some((fs) => sender.toLowerCase().includes(fs.toLowerCase()))
-  ) {
-    return false
-  }
-  if (!email.receivedDateTime) {
-    return false
-  }
-  const receivedUtc = new Date(email.receivedDateTime)
-  return !(timeAgo && receivedUtc < timeAgo)
-}
-
-function toMailMessage(
-  email: GraphEmailItem,
-  filters: ParseGraphEmailsFilters,
-  timeAgo: Date | null,
-  offsetHours: number,
-): MailMessage | null {
-  if (!shouldKeepGraphEmail(email, filters.filterSenders, timeAgo) || !email.receivedDateTime) {
-    return null
-  }
-  const receivedUtc = new Date(email.receivedDateTime)
-  const receivedLocalTime = new Date(receivedUtc.getTime() + offsetHours * 60 * 60 * 1000)
-  const body = email.body || {}
-  return {
-    subject: email.subject || '',
-    sender: email?.from?.emailAddress?.address || '',
-    receivedTime: receivedLocalTime.toISOString(),
-    folder: filters.folder,
-    body: body.content || '',
-    bodyType: body.contentType || '',
-  }
-}
-
-function safeParseGraphItem(
-  email: GraphEmailItem,
-  filters: ParseGraphEmailsFilters,
-  timeAgo: Date | null,
-  offsetHours: number,
-): MailMessage | null {
-  try {
-    return toMailMessage(email, filters, timeAgo, offsetHours)
-  } catch {
-    return null
-  }
-}
-
 export function parseGraphEmails(
   rawEmails: GraphEmailItem[],
   filters: ParseGraphEmailsFilters,
@@ -100,9 +46,34 @@ export function parseGraphEmails(
   const emails: MailMessage[] = []
 
   for (const email of rawEmails) {
-    const msg = safeParseGraphItem(email, filters, timeAgo, offsetHours)
-    if (msg) {
-      emails.push(msg)
+    try {
+      const sender = email?.from?.emailAddress?.address || ''
+      if (
+        filters.filterSenders.length > 0
+        && !filters.filterSenders.some((fs) => sender.toLowerCase().includes(fs.toLowerCase()))
+      ) {
+        continue
+      }
+      if (!email.receivedDateTime) {
+        continue
+      }
+      const receivedUtc = new Date(email.receivedDateTime)
+      if (timeAgo && receivedUtc < timeAgo) {
+        continue
+      }
+
+      const receivedLocalTime = new Date(receivedUtc.getTime() + offsetHours * 60 * 60 * 1000)
+      const body = email.body || {}
+      emails.push({
+        subject: email.subject || '',
+        sender,
+        receivedTime: receivedLocalTime.toISOString(),
+        folder: filters.folder,
+        body: body.content || '',
+        bodyType: body.contentType || '',
+      })
+    } catch {
+      continue
     }
   }
 

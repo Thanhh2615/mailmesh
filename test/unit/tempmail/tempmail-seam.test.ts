@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TempMailProvider } from '../../../src/contracts'
-import { TEMP_MAIL_SITES } from '../../../src/contracts'
+import type { Logger, TempMailProvider } from '../../../src/contracts'
+import { noopLogger, TEMP_MAIL_SITES } from '../../../src/contracts'
+import { extractOtcByLength, pollOtcFromTempMail } from '../../../src/client/shared/otc-reader'
 import { TempMail } from '../../../src/tempmail'
+import { MailInboxes } from '../../../src/tempmail/inboxes'
+import { MailInboxesHttpClient } from '../../../src/tempmail/inboxes/http'
 
 function createMockProvider(
   site: string,
@@ -172,5 +175,110 @@ describe('TempMail plugin seam & routing parity', () => {
     const tempMail = new TempMail({ apiKeyInboxes: 'super-secret-rapidapi-key' })
     expect(Object.keys(tempMail)).toEqual([])
     expect(JSON.stringify(tempMail)).toBe('{}')
+  })
+
+  it('enforces requested lengths on custom provider getOtpCode fallback and supports extraPatterns', async () => {
+    const sixDigitProvider = createMockProvider('custom_len_6', ['len6.test'], '123456')
+    const tempMail6 = new TempMail({ customProviders: [sixDigitProvider] })
+    vi.spyOn(tempMail6, 'detectSite').mockResolvedValue('custom_len_6')
+
+    expect(
+      await pollOtcFromTempMail(tempMail6, 'user@len6.test', {
+        lengths: [7],
+        maxRetry: 1,
+        preWaitMs: 0,
+        delayMs: 0,
+      }),
+    ).toBeUndefined()
+    expect(
+      await pollOtcFromTempMail(tempMail6, 'user@len6.test', {
+        lengths: [6],
+        maxRetry: 1,
+        preWaitMs: 0,
+        delayMs: 0,
+      }),
+    ).toBe('123456')
+
+    const sevenDigitProvider = createMockProvider('custom_len_7', ['len7.test'], '1234567')
+    const tempMail7 = new TempMail({ customProviders: [sevenDigitProvider] })
+    vi.spyOn(tempMail7, 'detectSite').mockResolvedValue('custom_len_7')
+
+    expect(
+      await pollOtcFromTempMail(tempMail7, 'user@len7.test', {
+        lengths: [7],
+        maxRetry: 1,
+        preWaitMs: 0,
+        delayMs: 0,
+      }),
+    ).toBe('1234567')
+
+    const noisyHtml = '<p>Order 999888 received. Use passcode#445566 now.</p>'
+    expect(extractOtcByLength(noisyHtml, [6], [/\bpasscode#(\d{6})\b/i])).toBe('445566')
+    expect(extractOtcByLength(noisyHtml, [6], [/\bpasscode#(\d{6})\b/gi])).toBe('445566')
+
+    const htmlProvider: TempMailProvider = {
+      site: 'custom_html',
+      listDomains: vi.fn().mockResolvedValue(['html.test']),
+      getOtpCode: vi.fn().mockResolvedValue(undefined),
+      getLatestMessageHtml: vi.fn().mockResolvedValue(noisyHtml),
+    }
+    const tempMailHtml = new TempMail({ customProviders: [htmlProvider] })
+    vi.spyOn(tempMailHtml, 'detectSite').mockResolvedValue('custom_html')
+
+    expect(
+      await pollOtcFromTempMail(tempMailHtml, 'user@html.test', {
+        lengths: [6],
+        maxRetry: 1,
+        preWaitMs: 0,
+        delayMs: 0,
+        extraPatterns: [/\bpasscode#(\d{6})\b/i],
+      }),
+    ).toBe('445566')
+  })
+
+  it('isolates custom loggers in MailInboxesHttpClient and logs proxy failures on classified NetworkError', async () => {
+    const createLogger = (): Logger => ({
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn(),
+    })
+
+    const singletonA = MailInboxesHttpClient.get()
+    const singletonB = MailInboxesHttpClient.get(noopLogger)
+    expect(singletonA).toBe(singletonB)
+
+    const loggerA = createLogger()
+    const loggerB = createLogger()
+    const clientA = MailInboxesHttpClient.get(loggerA)
+    const clientB = MailInboxesHttpClient.get(loggerB)
+    expect(clientA).not.toBe(singletonA)
+    expect(clientA).not.toBe(clientB)
+
+    const getSpy = vi.spyOn(MailInboxesHttpClient, 'get')
+    new MailInboxes(loggerA)
+    expect(getSpy).toHaveBeenCalledWith(loggerA)
+
+    clientA.setKey('test-rapidapi-key', {
+      host: 'proxy.example.test',
+      port: 8080,
+      protocol: 'http',
+    })
+    clientA.http.defaults.adapter = async () => {
+      throw Object.assign(new Error('connect ECONNREFUSED proxy.example.test:8080'), {
+        isAxiosError: true,
+        code: 'ECONNREFUSED',
+      })
+    }
+
+    await expect(clientA.http.get('domains')).rejects.toThrow()
+    expect(loggerA.warn).toHaveBeenCalledWith(
+      '[InboxesHttp] Proxy connection failed',
+      expect.objectContaining({
+        proxy: 'http://proxy.example.test:8080',
+        errorCode: 'ECONNREFUSED',
+      }),
+    )
+    expect(loggerB.warn).not.toHaveBeenCalled()
   })
 })

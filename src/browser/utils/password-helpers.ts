@@ -1,7 +1,7 @@
 import type { ChangePasswordOptions } from '../../contracts/browser'
 import { randomInt, randomText } from '../../utils'
 import type { BrowserUtilActionContext } from './context'
-import type { BrowserInputService } from './input'
+import type { BrowserInputService } from './browser-input'
 
 export class PasswordHelperService {
   private readonly ctx: BrowserUtilActionContext

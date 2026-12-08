@@ -60,7 +60,11 @@ export class TokenOperationsService {
         `(${pageUtilScripts.getUrlLocalhost})()`,
       )
 
-      const urlLocal = this.resolveRedirectUrl(activePage, data)
+      const fromScript = data?.summary?.failedUrl || data?.reloadButton?.reloadUrl
+      const pageUrl = activePage.url()
+      const urlLocal =
+        fromScript
+        || (pageUrl && pageUrl.includes(`${REDIRECT_URI}/?code`) ? pageUrl : undefined)
       await this.ctx.logUpdate({
         action: 'get_token_mail',
         key: 'get_token_mail_url',
@@ -88,18 +92,6 @@ export class TokenOperationsService {
     }
 
     return undefined
-  }
-
-  private resolveRedirectUrl(
-    activePage: Page,
-    data: LocalhostRedirectData | undefined,
-  ): string | undefined {
-    const fromScript = data?.summary?.failedUrl || data?.reloadButton?.reloadUrl
-    if (fromScript) {
-      return fromScript
-    }
-    const pageUrl = activePage.url()
-    return pageUrl && pageUrl.includes(`${REDIRECT_URI}/?code`) ? pageUrl : undefined
   }
 
   private async exchangeAuthorizationCode(

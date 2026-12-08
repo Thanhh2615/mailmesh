@@ -6,11 +6,15 @@ import {
   parseEmailParts,
   sortFviainboxesMessages,
 } from '../../../tempmail/fviainboxes'
-import { getCodeFromHtml } from '../../../utils'
+import { delay, getCodeFromHtml, isEmpty, randomInt, regexMatch } from '../../../utils'
+import type { BrowserInputService } from '../browser-input'
 import type { BrowserUtilActionContext } from '../context'
-import type { FviainboxesPollState, OtpTrackerState } from './types'
+import type { FviainboxesPollState, OtpTrackerState } from './otp-retrieval'
 
-async function pollInboxesOtp(ctx: BrowserUtilActionContext, mail: string): Promise<string | undefined> {
+async function pollInboxesOtp(
+  ctx: BrowserUtilActionContext,
+  mail: string,
+): Promise<string | undefined> {
   const messages = await ctx.tempMail.inboxes.getListMessageInboxes(mail)
   const message = messages.find((m) => m.from.includes('.microsoft.com'))
   if (!message?.uid) {
@@ -102,7 +106,10 @@ async function pollGuerrillaOtp(
   return getCodeFromHtml(full.mail_body || '')
 }
 
-async function pollMoaktOtp(ctx: BrowserUtilActionContext, mail: string): Promise<string | undefined> {
+async function pollMoaktOtp(
+  ctx: BrowserUtilActionContext,
+  mail: string,
+): Promise<string | undefined> {
   const [moaktUser = '', moaktDomain = ''] = mail.split('@')
   await ctx.tempMail.moakt.createInbox(moaktUser, moaktDomain)
   const messages = await ctx.tempMail.moakt.listMessage()
@@ -135,7 +142,7 @@ async function pollEmailFakeOtp(
   return undefined
 }
 
-export async function pollFviainboxesOtpCode(
+async function pollFviainboxesOtpCode(
   ctx: BrowserUtilActionContext,
   username: string,
   domain: string,
@@ -237,5 +244,104 @@ export async function fetchOtpForSite(
       }
       return { code: await customProvider.getOtpCode(mail, pass) }
     }
+  }
+}
+
+async function fetchPhoneOtpCode(
+  ctx: BrowserUtilActionContext,
+  phone: string,
+  maxRetries: number = 3,
+): Promise<string | undefined> {
+  if (!phone || maxRetries < 0) {
+    return undefined
+  }
+  const phoneVerifier = ctx.phoneVerifier
+  if (!phoneVerifier) {
+    throw new Error('PhoneVerifier is required for phone OTP retrieval')
+  }
+
+  await ctx.logUpdate({
+    action: 'login_mail',
+    key: 'get_otp_mail',
+    mess: 'get_otp_mail',
+  })
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const result = await phoneVerifier.getCode(6)
+      const code = result?.code || regexMatch(result?.sms ?? '', '(\\d{4})')
+      if (code) {
+        return code
+      }
+    } catch (error) {
+      ctx.logger.warn('[OtpRetrieval.getOtpPhone] Attempt failed', {
+        attempt,
+        maxRetries,
+        message: String(error),
+      })
+    }
+
+    await delay(randomInt(15000, 30000))
+    await ctx.logUpdate({
+      action: 'get_otp_phone',
+      key: 'retry_get_otp_phone',
+      mess: `retry_get_otp_phone|${attempt}`,
+    })
+  }
+
+  return undefined
+}
+
+export async function fillPhoneOtpCode(
+  ctx: BrowserUtilActionContext,
+  browserInput: BrowserInputService,
+  selector: string,
+  phone: string | undefined,
+  callbackFinish: (result: string, status?: boolean) => void,
+): Promise<void> {
+  if (isEmpty(phone) || !phone) {
+    callbackFinish('no_phone_input_get_code')
+    await ctx.logUpdate({
+      action: 'check_input_code',
+      key: 'no_phone_input_get_code',
+      mess: 'no_phone_input_get_code',
+    })
+    return
+  }
+
+  if (!ctx.phoneVerifier) {
+    callbackFinish('phone_verifier_required')
+    throw new Error('PhoneVerifier is required for phone OTP retrieval')
+  }
+
+  const page = ctx.browserDriver.getPage()
+  await page.smartActions.smartLocator(selector).click()
+
+  const code = await fetchPhoneOtpCode(ctx, phone)
+  if (!code) {
+    callbackFinish('get_otp_phone_failed')
+    await ctx.logUpdate({
+      action: 'check_input_code',
+      key: 'get_otp_phone_failed',
+      mess: 'get_otp_phone_failed',
+    })
+    return
+  }
+
+  await page.smartActions.smartLocator(selector).clear()
+  await page.smartActions.smartLocator(selector).fill(code)
+
+  const selectorClick = await ctx.browserDriver
+    .getActions()
+    .pageActions.getElementExistFromListDisplayed(['#nextButton'])
+  if (selectorClick) {
+    await page.smartActions.smartLocator(selectorClick).click()
+  }
+
+  await delay(1000)
+
+  const textError = await browserInput.checkErrorMail()
+  if (textError) {
+    callbackFinish(`custom_failed|${textError}`)
   }
 }

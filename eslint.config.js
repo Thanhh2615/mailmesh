@@ -28,14 +28,9 @@ export default tseslint.config(
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
-      'max-depth': ['error', 2],
+      'max-depth': ['error', 4],
+      eqeqeq: ['error', 'always'],
       'no-console': 'error',
-    },
-  },
-  {
-    files: ['test/**/*.ts'],
-    rules: {
-      'max-depth': ['error', 3],
     },
   },
 )

@@ -53,7 +53,7 @@ new MailMesh(credentials: MailMeshCredentials, options?: MailMeshOptions)
 ### Key Types & Constants (`mailmesh`)
 
 - `MailMeshCredentials`: `{ email, password, recoveryEmail, recoveryEmailPassword?, apiKeyInboxes? }`
-- `MailMeshOptions`: extends `ClientConnectionOptions` (`proxy?`, `timeout?`) with `maxRetry?`, `delayMs?`, `logUpdate?`, `uidTarget?`, `cookies?`, `accessToken?`, `refreshToken?`, `logger?`, `endpoints?`, `oauth?`, `timezoneOffsetHours?`, `locale?`, `customTempMailProviders?`.
+- `MailMeshOptions`: extends `ClientConnectionOptions` (`proxy?`, `timeout?`) with `maxRetry?`, `delayMs?`, `logUpdate?`, `uidTarget?`, `cookies?`, `accessToken?`, `refreshToken?`, `logger?`, `endpoints?`, `oauth?`, `timezoneOffsetHours?`, `locale?`, `customTempMailProviders?`, `emailFakeBaseUrl?`.
 - `ReadMailOptions`: `{ filterSenders?, minutes?, top?, folder? }`
 - `AccountSetupOptions`: `{ newRecoveryEmail?, newPassword?, deleteOldRecovery? }`
 - `Logger`, `LoggedService`, `noopLogger`, `ProgressCallback`, `ProgressPayload`

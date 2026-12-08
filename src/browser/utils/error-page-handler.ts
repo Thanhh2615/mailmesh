@@ -50,15 +50,6 @@ export class ErrorPageHandler extends LoggedService {
     )
   }
 
-  private async isPpsecureFlowActive(): Promise<boolean> {
-    const initial = await this.hasActivePpsecureFlow()
-    if (initial) {
-      return true
-    }
-    await delay(1500)
-    return this.hasActivePpsecureFlow()
-  }
-
   public async handleErrorUrl(
     config: ErrorUrlConfig,
   ): Promise<{ handled: boolean; selector: string | null }> {
@@ -69,11 +60,15 @@ export class ErrorPageHandler extends LoggedService {
       return { handled: false, selector: null }
     }
 
-    if (
-      currentUrl.includes('https://login.live.com/ppsecure')
-      && (await this.isPpsecureFlowActive())
-    ) {
-      return { handled: false, selector: null }
+    if (currentUrl.includes('https://login.live.com/ppsecure')) {
+      const initial = await this.hasActivePpsecureFlow()
+      if (initial) {
+        return { handled: false, selector: null }
+      }
+      await delay(1500)
+      if (await this.hasActivePpsecureFlow()) {
+        return { handled: false, selector: null }
+      }
     }
 
     const actions = this.ctx.browserDriver.getActions()

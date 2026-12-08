@@ -104,34 +104,6 @@ export async function getVisibleLocators(
   return visibleLocators
 }
 
-async function readFirstVisibleTextForSelector(
-  smartActions: SmartActions,
-  selector: string,
-  requireNonEmptyText: boolean,
-  logger?: Pick<Logger, 'debug'>,
-): Promise<{ selector: string; text: string } | undefined> {
-  const visibleLocators = await getVisibleLocators(smartActions, selector, logger)
-  for (const target of visibleLocators) {
-    const text
-      = typeof target.textContent === 'function'
-        ? (
-            await target.textContent().catch((error) => {
-              logger?.debug?.('[InputUtil.findVisibleSelectorText] textContent failed', {
-                selector,
-                message: String(error),
-              })
-              return ''
-            })
-          ).trim()
-        : ''
-
-    if (!requireNonEmptyText || text) {
-      return { selector, text }
-    }
-  }
-  return undefined
-}
-
 export async function findVisibleSelectorText(
   smartActions: SmartActions,
   selectors: readonly string[],
@@ -144,14 +116,24 @@ export async function findVisibleSelectorText(
   const { requireNonEmptyText = false, logger } = options
 
   for (const sel of selectors) {
-    const match = await readFirstVisibleTextForSelector(
-      smartActions,
-      sel,
-      requireNonEmptyText,
-      logger,
-    )
-    if (match) {
-      return match
+    const visibleLocators = await getVisibleLocators(smartActions, sel, logger)
+    for (const target of visibleLocators) {
+      const text
+        = typeof target.textContent === 'function'
+          ? (
+              await target.textContent().catch((error) => {
+                logger?.debug?.('[InputUtil.findVisibleSelectorText] textContent failed', {
+                  selector: sel,
+                  message: String(error),
+                })
+                return ''
+              })
+            ).trim()
+          : ''
+
+      if (!requireNonEmptyText || text) {
+        return { selector: sel, text }
+      }
     }
   }
 

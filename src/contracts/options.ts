@@ -28,6 +28,7 @@ export interface MailMeshOptions extends ClientConnectionOptions {
   oauth?: OAuthConfig | undefined
   timezoneOffsetHours?: number | undefined
   locale?: string | undefined
+  emailFakeBaseUrl?: string | undefined
   customTempMailProviders?: readonly TempMailProvider[] | undefined
 }
 

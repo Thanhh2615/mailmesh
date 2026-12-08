@@ -34,15 +34,21 @@ export function stripOtpNoise(text: string): string {
     .trim()
 }
 
-function matchSixDigitCode(text: string, patterns: readonly RegExp[]): string | undefined {
+function matchSixDigitCode(
+  text: string,
+  patterns: readonly RegExp[],
+  strictCaptureGroup: boolean,
+): string | undefined {
   for (const pattern of patterns) {
-    const matches = [...text.matchAll(pattern)]
-    const first = matches[0]
+    const globalPattern = pattern.global
+      ? pattern
+      : new RegExp(pattern.source, `${pattern.flags}g`)
+    const first = [...text.matchAll(globalPattern)][0]
     if (!first) {
       continue
     }
-    const candidate = first[1] || first[0].replace(/\D/g, '')
-    if (/^\d{6}$/.test(candidate)) {
+    const candidate = strictCaptureGroup ? first[1] : first[1] || first[0].replace(/\D/g, '')
+    if (candidate && /^\d{6}$/.test(candidate)) {
       return candidate
     }
   }
@@ -75,11 +81,11 @@ export function getCodeFromHtml(
     ...extraPatterns,
   ]
 
-  const explicitHit = matchSixDigitCode(textOnly, explicitPatterns)
+  const explicitHit = matchSixDigitCode(textOnly, explicitPatterns, true)
   if (explicitHit) {
     return explicitHit
   }
 
   const sanitized = stripOtpNoise(textOnly)
-  return matchSixDigitCode(sanitized, [/[:：]\s*(\d{6})\b/g, /\b(\d{6})\b/g])
+  return matchSixDigitCode(sanitized, [/[:：]\s*(\d{6})\b/g, /\b(\d{6})\b/g], false)
 }

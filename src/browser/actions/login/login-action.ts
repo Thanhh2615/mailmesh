@@ -14,8 +14,16 @@ import {
   SELECTOR_LOGIN,
   type UtilAction,
 } from '../../utils'
-import { dispatchLoginSelectorStep } from './login-steps'
-import { isPostLoginUrlReady } from './post-login'
+import {
+  handleCodeEntryOrPhoneSwitchStep,
+  handleDefaultLoginFallback,
+  handleProfileLoggedInSelector,
+  handleProofListStep,
+  handleRecoveryProofInputStep,
+  handleSelectProofActionStep,
+  isPostLoginUrlReady,
+  selectLoginAccountTile,
+} from './login-helpers'
 
 export class LoginHmail extends BrowserBaseAction {
   private readonly utilActions: UtilAction
@@ -91,69 +99,187 @@ export class LoginHmail extends BrowserBaseAction {
     }
   }
 
-  private async runLoginIteration(optionChangePassword: ChangePasswordOptions): Promise<boolean> {
-    try {
-      await dispatchLoginSelectorStep({
-        selector: this.selector,
-        utilActions: this.utilActions,
-        errorPageHandler: this.errorPageHandler,
-        optionChangePassword,
-        getNewPasswordMail: () => this.newPasswordMail,
-        setNewPasswordMail: (value) => {
-          this.newPasswordMail = value
-        },
-        markPasswordChanged: () => {
-          this.isPasswordChanged = true
-        },
-        resetRetryCount: () => {
-          this.retryCount = 0
-        },
-        checkMaxReload: () => this.checkMaxReload(),
-        finishLogin: this.finishLogin.bind(this),
-      })
-      return true
-    } catch (error) {
-      if (isFatalBrowserError(error)) {
-        this.logger.warn('[LoginHmail.actionLoginMail] Browser disconnected, aborting', {
-          email: this.utilActions.account.email,
-        })
-        this.finishLogin('browser_disconnected')
-        return false
-      }
-      this.retryCount++
-      this.logger.warn('[LoginHmail.actionLoginMail] Iteration error', {
-        email: this.utilActions.account.email,
-        selector: this.selector,
-        message: String(error),
-      })
-      return true
-    }
-  }
+  private async dispatchSelectorStep(optionChangePassword: ChangePasswordOptions): Promise<void> {
+    const finishLogin = this.finishLogin.bind(this)
+    const smartActions = this.utilActions.browserDriver.getPage().smartActions
 
-  private async checkPreLoginLoopState(
-    options: BrowserLoginOptions,
-  ): Promise<'continue' | 'break' | 'proceed'> {
-    const credentialStep = await this.credentialAction.step(options)
-    if (credentialStep.message) {
-      this.finishLogin(credentialStep.message)
-      return 'break'
+    switch (this.selector) {
+      case 'div[role="listitem"] div[role="group"]':
+      case '#pageContent [role="listitem"]':
+      case 'div[role="listitem"]': {
+        await this.utilActions.checkOldMailRecovery(
+          this.utilActions.account.recoveryEmail,
+          finishLogin,
+        )
+        break
+      }
+      case '#iProofEmail':
+      case '[name="iProofEmail"]':
+      case '#proof-confirmation-email-input':
+      case '#proof-confirmation': {
+        await this.utilActions.checkInputMail(
+          this.selector,
+          this.utilActions.account.recoveryEmail,
+          finishLogin,
+        )
+        break
+      }
+      case '#iProofList':
+      case '[name="proof"]': {
+        await handleProofListStep(this.utilActions, finishLogin)
+        break
+      }
+      case '[name="loginfmt"][aria-required="true"]':
+      case '#usernameEntry':
+      case '[name="loginfmt"]': {
+        await this.utilActions.checkInputMail(
+          this.selector,
+          this.utilActions.account.email,
+          finishLogin,
+        )
+        break
+      }
+      case '[name="passwd"][aria-required="true"]':
+      case '[name="passwd"]': {
+        await this.utilActions.checkInputPass(
+          this.selector,
+          this.newPasswordMail ?? this.utilActions.account.password,
+          finishLogin,
+        )
+        break
+      }
+      case 'span div a[href*="Password"]': {
+        await smartActions.smartLocator(this.selector).click()
+        this.finishLogin('login_failed', true)
+        break
+      }
+      case '#iSelectProofAction': {
+        await handleSelectProofActionStep(this.utilActions, finishLogin)
+        break
+      }
+      case '#iPasswordViewAction':
+      case '#iResetPasswordAction': {
+        this.newPasswordMail = await this.utilActions.submitNewPassword(
+          this.selector,
+          optionChangePassword,
+          finishLogin,
+        )
+        break
+      }
+      case '#iResetSuccessPwdChanged': {
+        this.isPasswordChanged = true
+        await smartActions.smartLocator('#iResetSuccess button').click()
+        break
+      }
+      case '[data-testid="codeEntryField"] input[id="codeEntry-0"]':
+      case '[data-testid="codeEntry"] input[id="codeEntry-0"]':
+      case 'div[data-testid="codeInputWrapper"] input[id="codeEntry-0"]':
+      case 'input[id="codeEntry-0"]':
+      case '#otc-confirmation-input': {
+        await handleCodeEntryOrPhoneSwitchStep(this.utilActions, this.selector, finishLogin)
+        break
+      }
+      case '#iVerifyText': {
+        await this.utilActions.fillOtpFromEmail(
+          this.selector,
+          this.utilActions.account.recoveryEmail,
+          this.utilActions.account.recoveryEmailPassword,
+          finishLogin,
+        )
+        break
+      }
+      case '#O365_MainLink_Me':
+      case '#mectrl_currentAccount_primary':
+      case '#mectrl_headerPicture':
+      case 'div[data-testid="profile-section"]':
+      case '#meControl':
+      case 'a[href*="password/change"]': {
+        await handleProfileLoggedInSelector(this.utilActions, this.selector, finishLogin)
+        break
+      }
+      case '#tilesHolder .table-row':
+      case 'div[data-test="table-row"]':
+      case 'div[role="button"][data-testid="accountTile"]': {
+        await selectLoginAccountTile(this.utilActions, this.selector)
+        this.retryCount = 0
+        break
+      }
+      case '#uhf-c-nav a[id*="c-shellmenu_custom_outline_signin"]':
+      case 'a[data-bi-cn="SignIn"]':
+      case '[data-task="signin"]': {
+        this.logger.info(
+          `[${this.utilActions.account.email}] Clicking sign in button: ${this.selector}`,
+        )
+        await smartActions.smartLocator(this.selector).first().click().catch(() => undefined)
+        this.retryCount = 0
+        await delay(2000)
+        break
+      }
+      case '[name="DontShowAgain"]': {
+        await this.utilActions.dismissDontShowAgain(this.selector)
+        break
+      }
+      case '[name="EmailAddress"]':
+      case 'form[action*="login.live.com"][id="frmVerifyProof"]': {
+        await handleRecoveryProofInputStep(this.utilActions, this.selector, finishLogin)
+        break
+      }
+      case '#loadingScreen': {
+        await this.utilActions.browserDriver.getPage().reload({ waitUntil: 'domcontentloaded' })
+        this.checkMaxReload()
+        break
+      }
+      case '#StartAction': {
+        await this.utilActions.logUpdate({
+          action: 'login_mail',
+          key: 'hotmail_lock',
+          mess: 'hotmail_lock',
+        })
+        this.finishLogin('hotmail_lock')
+        break
+      }
+      case '[data-testid="humanCaptchaIframe"]': {
+        await this.utilActions.logUpdate({
+          action: 'login_mail',
+          key: 'human_captcha_detected',
+          mess: 'human_captcha_detected',
+        })
+        if (!(await this.utilActions.handleHumanCaptcha('login_mail'))) {
+          this.finishLogin('human_captcha_failed')
+        }
+        break
+      }
+      case 'img[data-testid="accessibleImg"][src*="block_verify"]': {
+        await this.utilActions.logUpdate({
+          action: 'login_mail',
+          key: 'account_recovery_blocked',
+          mess: 'account_recovery_blocked',
+        })
+        this.finishLogin('account_recovery_blocked')
+        break
+      }
+      case '#iOttText': {
+        await this.utilActions.fillOtpFromEmail(
+          this.selector,
+          this.utilActions.account.recoveryEmail,
+          this.utilActions.account.recoveryEmailPassword,
+          finishLogin,
+        )
+        break
+      }
+      default: {
+        await handleDefaultLoginFallback(
+          this.utilActions,
+          this.errorPageHandler,
+          finishLogin,
+          () => {
+            this.retryCount = 0
+          },
+          () => this.checkMaxReload(),
+        )
+        break
+      }
     }
-    if (credentialStep.handled) {
-      await delay(1000)
-      return 'continue'
-    }
-    if (await isPostLoginUrlReady(this.utilActions, this.credentialAction.activePage)) {
-      this.finishLogin('login_success', true)
-      return 'break'
-    }
-    if (
-      this.credentialAction.activePage
-      && this.credentialAction.activePage !== this.utilActions.browserDriver.getPage()
-    ) {
-      this.finishLogin('recovery_continuation_required')
-      return 'break'
-    }
-    return 'proceed'
   }
 
   private async actionLoginMail(
@@ -164,12 +290,25 @@ export class LoginHmail extends BrowserBaseAction {
     const endTime = Date.now() + maxTimeWaitMs
 
     while (this.shouldContinueLoop && Date.now() < endTime) {
-      const preState = await this.checkPreLoginLoopState(options)
-      if (preState === 'break') {
+      const credentialStep = await this.credentialAction.step(options)
+      if (credentialStep.message) {
+        this.finishLogin(credentialStep.message)
         break
       }
-      if (preState === 'continue') {
+      if (credentialStep.handled) {
+        await delay(1000)
         continue
+      }
+      if (await isPostLoginUrlReady(this.utilActions, this.credentialAction.activePage)) {
+        this.finishLogin('login_success', true)
+        break
+      }
+      if (
+        this.credentialAction.activePage
+        && this.credentialAction.activePage !== this.utilActions.browserDriver.getPage()
+      ) {
+        this.finishLogin('recovery_continuation_required')
+        break
       }
 
       this.selector = await this.utilActions.browserDriver
@@ -197,9 +336,22 @@ export class LoginHmail extends BrowserBaseAction {
         this.retryCount++
       }
 
-      const keepRunning = await this.runLoginIteration(optionChangePassword)
-      if (!keepRunning) {
-        break
+      try {
+        await this.dispatchSelectorStep(optionChangePassword)
+      } catch (error) {
+        if (isFatalBrowserError(error)) {
+          this.logger.warn('[LoginHmail.actionLoginMail] Browser disconnected, aborting', {
+            email: this.utilActions.account.email,
+          })
+          this.finishLogin('browser_disconnected')
+          break
+        }
+        this.retryCount++
+        this.logger.warn('[LoginHmail.actionLoginMail] Iteration error', {
+          email: this.utilActions.account.email,
+          selector: this.selector,
+          message: String(error),
+        })
       }
 
       await delay(1000)

@@ -1,15 +1,9 @@
-import { delay, isEmpty } from '../../../utils'
-import type { BrowserUtilActionContext } from '../context'
-import { submitProofEmail } from '../fluent-proof'
-import { pageActionScripts } from '../script'
-import {
-  evaluateInnerTextError,
-  fillPrimaryEmailInput,
-  findUsePasswordFooterButton,
-  handlePasswordErrorFallback,
-  submitOldRecoveryEmailAndCheckError,
-  submitPasswordAndCheckError,
-} from './typing-helpers'
+import type { SmartLocator } from '../../contracts/browser'
+import { delay, isEmpty } from '../../utils'
+import type { BrowserUtilActionContext } from './context'
+import { submitProofEmail } from './fluent-proof'
+import { clickSubmitWithFallback, findVisibleSelectorText } from './input-util'
+import { pageActionScripts, pageUtilScripts } from './script'
 
 function isRecoveryInputSelector(selector: string, mail: string, recoveryEmail: string): boolean {
   const inputMailLower = (mail ?? '').trim().toLowerCase()
@@ -68,16 +62,37 @@ export class BrowserInputService {
         return
       }
     } else {
-      await fillPrimaryEmailInput(this.ctx, selector, normalizedMail)
+      const locator = this.ctx.browserDriver.getPage().smartActions.smartLocator(selector)
+      await locator.click().catch((error) => {
+        this.ctx.logger.debug('[BrowserInput.checkInputMail] Input click skipped', {
+          selector,
+          message: String(error),
+        })
+      })
+      await locator.clear().catch((error) => {
+        this.ctx.logger.debug('[BrowserInput.checkInputMail] Input clear skipped', {
+          selector,
+          message: String(error),
+        })
+      })
+      await locator.fill(normalizedMail)
+      await delay(500)
+
+      await clickSubmitWithFallback(this.ctx.browserDriver, selector, [
+        '#iSelectProofAction',
+        'input[id="iSelectProofAction"]',
+        'button[id="iSelectProofAction"]',
+        'input[value="Send code"]',
+        '#idSIButton9',
+        'button[data-testid="primaryButton"]',
+        'button[type="submit"]',
+        'input[type="submit"]',
+        '#iNext',
+        '#proof-confirmation-btn',
+      ])
+      await delay(1000)
     }
 
-    await this.reportEmailInputError(isMailRecovery, callbackFinish)
-  }
-
-  private async reportEmailInputError(
-    isMailRecovery: boolean,
-    callbackFinish: (result: string, status?: boolean) => void,
-  ): Promise<void> {
     const nodeError = await this.ctx.browserDriver
       .getActions()
       .pageActions.getElementExistFromListDisplayed([
@@ -120,24 +135,72 @@ export class BrowserInputService {
       })
     }
 
-    const node = await this.ctx.browserDriver
-      .getActions()
-      .pageActions.getElementExistFromListDisplayed([
-        '#passwordError',
-        '[data-testid="inputComponentWrapper"] [role="alert"]',
-        '[data-testid="passwordEntry"] [role="alert"]',
-      ])
+    const actions = this.ctx.browserDriver.getActions()
+    const page = this.ctx.browserDriver.getPage()
+    const node = await actions.pageActions.getElementExistFromListDisplayed([
+      '#passwordError',
+      '[data-testid="inputComponentWrapper"] [role="alert"]',
+      '[data-testid="passwordEntry"] [role="alert"]',
+    ])
 
     switch (node) {
       case '#passwordError':
       case '[data-testid="inputComponentWrapper"] [role="alert"]':
       case '[data-testid="passwordEntry"] [role="alert"]': {
-        await handlePasswordErrorFallback(this.ctx)
+        const forgotSelector = await actions.pageActions.getElementExistFromListDisplayed([
+          '[data-testid="passwordEntryForm"] div button[type="button"][class*="fui-Link"]',
+          '#idA_PWD_ForgotPassword',
+        ])
+        if (
+          forgotSelector === '[data-testid="passwordEntryForm"] div button[type="button"][class*="fui-Link"]'
+          || forgotSelector === '#idA_PWD_ForgotPassword'
+        ) {
+          await page.smartActions.smartLocator(forgotSelector).click()
+        }
         break
       }
 
       default: {
-        await submitPasswordAndCheckError(this.ctx, selector, pass)
+        await this.ctx.logUpdate({
+          action: 'login_mail',
+          key: 'wait_input_password',
+          mess: 'wait_input_password',
+        })
+
+        await page.smartActions.smartLocator(selector).clear()
+        await page.smartActions.smartLocator(selector).fill(pass)
+
+        const nodeClick = await actions.pageActions.getElementExistFromListDisplayed([
+          '#idSIButton9',
+          'button[data-testid="primaryButton"]',
+          'button[type="submit"]',
+        ])
+
+        if (nodeClick) {
+          await page.smartActions.smartLocator(nodeClick).click()
+        }
+        await delay(1000)
+
+        const validationNode = await actions.pageActions.getElementExistFromListDisplayed([
+          'div[id*="__validationMessage"] span',
+        ])
+        if (!validationNode) {
+          break
+        }
+
+        await this.ctx.logUpdate({
+          action: 'login_mail',
+          key: 'wrong_password',
+          mess: 'wrong_password',
+        })
+
+        const recoveryDomain = this.ctx.account.recoveryEmail.split('@')[1]
+        if (recoveryDomain) {
+          await page.smartActions.smartEvaluate.evaluateWithParams(
+            pageActionScripts.clickSelectorByInnerText,
+            ['[data-testid="viewFooter"] [role="button"]', recoveryDomain],
+          )
+        }
         break
       }
     }
@@ -181,7 +244,12 @@ export class BrowserInputService {
       return undefined
     }
 
-    const textError = await evaluateInnerTextError(this.ctx, selector)
+    const textError = await this.ctx.browserDriver
+      .getPage()
+      .smartActions.smartEvaluate.evaluateWithParams<string | undefined>(
+        pageUtilScripts.getInnerText,
+        [selector],
+      )
     await this.ctx.logUpdate({
       action: 'add_mail_recovery',
       key: 'error_add_mail',
@@ -201,7 +269,6 @@ export class BrowserInputService {
     try {
       await page.smartActions.smartLocator(selector).click()
     } catch (error) {
-      // KMSI confirmation screens may omit the DontShowAgain checkbox; ignore to continue confirming
       this.ctx.logger.debug('[BrowserInput.dismissDontShowAgain] Checkbox click skipped', {
         selector,
         message: String(error),
@@ -245,7 +312,7 @@ export class BrowserInputService {
       return
     }
 
-    const buttonLocator = await findUsePasswordFooterButton(this.ctx, selector, normalizedEmail)
+    const buttonLocator = await this.findUsePasswordFooterButton(selector, normalizedEmail)
     if (buttonLocator) {
       await this.ctx.logUpdate({
         action: 'add_mail_recovery',
@@ -257,13 +324,69 @@ export class BrowserInputService {
       return
     }
 
-    await submitOldRecoveryEmailAndCheckError(
-      this.ctx,
-      selector,
-      normalizedEmail,
-      () => this.checkErrorMail(),
-      callbackFinish,
+    const submitted = await submitProofEmail(this.ctx, selector, normalizedEmail, [
+      'button[type="submit"]',
+      '#idSIButton9',
+      '#iNext',
+      'button[data-testid="primaryButton"]',
+      '#proof-confirmation-btn',
+      'input[type="submit"]',
+    ])
+    if (!submitted) {
+      return
+    }
+    await delay(500)
+
+    const existingError = await this.checkErrorMail()
+    if (existingError) {
+      callbackFinish(`custom_failed|${existingError}`)
+      return
+    }
+
+    const fluentError = await findVisibleSelectorText(
+      this.ctx.browserDriver.getPage().smartActions,
+      ['.fui-Field__validationMessage', '[role="alert"]'],
+      { requireNonEmptyText: true, logger: this.ctx.logger },
     )
+    if (!fluentError?.text) {
+      return
+    }
+
+    this.ctx.logger.warn('[BrowserInput.inputOldMailRecovery] Fluent error displayed', {
+      selector: fluentError.selector,
+      errorMessage: fluentError.text,
+    })
+    await this.ctx.logUpdate({
+      action: 'add_mail_recovery',
+      key: 'error_add_mail',
+      mess: `custom_failed|${fluentError.text}`,
+    })
+    callbackFinish(`custom_failed|${fluentError.text}`)
+  }
+
+  private async findUsePasswordFooterButton(
+    selector: string,
+    normalizedEmail: string,
+  ): Promise<SmartLocator | undefined> {
+    const smartActions = this.ctx.browserDriver.getPage().smartActions
+    const buttonSelector = '#view [data-testid="viewFooter"] span[role="button"]'
+    try {
+      const countButton = await smartActions.smartLocator(buttonSelector).count()
+      for (let i = 0; i < countButton; i++) {
+        const locator = smartActions.smartLocator(buttonSelector).nth(i)
+        const textContent = await locator.textContent()
+        if (textContent?.toLowerCase().includes('use your password')) {
+          return locator
+        }
+      }
+    } catch (error) {
+      this.ctx.logger.debug('[BrowserInput.inputOldMailRecovery] Footer button check failed', {
+        selector,
+        email: normalizedEmail,
+        message: String(error),
+      })
+    }
+    return undefined
   }
 
   public async selectAccountTile(selector: string): Promise<boolean> {
